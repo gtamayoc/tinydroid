@@ -1,0 +1,133 @@
+namespace tdopt
+
+// ZIP32 only. Read metadata, never install the APK or inflate its contents.
+@derive(std.Json)
+pub struct Item {
+    name: str,
+    method: u64,
+    bytes: u64,
+    packed: u64,
+    offset: u64,
+    aligned_4k: bool,
+}
+
+@derive(std.Json)
+pub struct Report {
+    apk: str,
+    entries: u64,
+    possible_cache_bytes: u64 = 0,
+    files: Vec<Item> = [],
+}
+
+priv fn is_dex(name: [u8]) -> bool {
+    if std.bytes.eq(name, "classes.dex") { return true }
+    if name.len() < 12 || !name.starts_with("classes") || !name.ends_with(".dex") {
+        return false
+    }
+    let suffix = name[7..name.len() - 4]
+    if suffix[0] == '0' || (suffix.len() == 1 && suffix[0] == '1') { return false }
+    for c in suffix {
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn le16(d: [u8], at: u64) -> u64 { d.load_u16_le(at).to_u64() }
+priv fn le32(d: [u8], at: u64) -> u64 { d.load_u32_le(at).to_u64() }
+
+priv fn directory_end(d: [u8]) -> u64 fails { std.Malformed } {
+    if d.len() < 22 { fail std.Malformed { at: 0 } }
+    let pos = d.len() - 22
+    let limit = std.num.min(pos, 65535)
+    for i in 0..=limit {
+        let p = pos - i
+        if le32(d, p) == 0x06054b50 && le16(d, p + 20) == i
+            && le32(d, p + 12) + le32(d, p + 16) == p {
+            return p
+        }
+    }
+    fail std.Malformed { at: pos }
+}
+
+pub fn inspect(d: [u8], path: str) -> Report fails { std.Malformed } {
+    let end = directory_end(d)?
+    let entries = le16(d, end + 10)
+    if le32(d, end + 4) != 0 || le16(d, end + 8) != entries || entries == 65535 {
+        fail std.Malformed { at: end }
+    }
+    let report = Report { apk: path.clone(), entries }
+    let p = le32(d, end + 16)
+    let central = p
+    for _ in 0..entries {
+        if p + 46 > end || le32(d, p) != 0x02014b50 { fail std.Malformed { at: p } }
+        let len = le16(d, p + 28)
+        let next = p + 46 + len + le16(d, p + 30) + le16(d, p + 32)
+        if next > end { fail std.Malformed { at: p } }
+        let name = d[p + 46..p + 46 + len]
+        let cacheable = is_dex(name) || std.bytes.eq(name, "resources.arsc")
+        if cacheable || (name.starts_with("lib/") && name.ends_with(".so")) {
+            let method = le16(d, p + 10)
+            let packed = le32(d, p + 20)
+            let bytes = le32(d, p + 24)
+            let local = le32(d, p + 42)
+            if local + 30 > central || le32(d, local) != 0x04034b50
+                || le16(d, local + 8) != method || le16(d, local + 26) != len {
+                fail std.Malformed { at: p }
+            }
+            // zipalign pads the LOCAL extra field. The central extra can differ.
+            let offset = local + 30 + len + le16(d, local + 28)
+            if offset + packed > central || !std.bytes.eq(d[local + 30..local + 30 + len], name) {
+                fail std.Malformed { at: local }
+            }
+            // core/src/fw/mod.rs::inflate_cached. Native libraries use another path.
+            if cacheable && method == 8 && bytes > 65536 {
+                report.possible_cache_bytes += bytes
+            }
+            report.files.push(Item {
+                name: std.text.from_utf8_lossy(name), method, bytes, packed, offset,
+                aligned_4k: offset % 4096 == 0,
+            })
+        }
+        p = next
+    }
+    if p != end { fail std.Malformed { at: p } }
+    report
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process }
+    fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    let args = std.os.args()
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("Usage: td-opt FILE.apk [FILE.apk ...]")
+        std.sys.Process.exit(2)
+        return
+    }
+    for path in args {
+        let file = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
+        let result = try inspect(file.view_of(), path)
+        file.close()?
+        let report = result?
+        std.sys.Stdio.write_out(std.json.encode(report))?
+        std.sys.Stdio.write_out("\n")?
+    }
+}
+
+test "root classes and multidex names" {
+    assert is_dex("classes.dex")
+    assert is_dex("classes2.dex")
+    assert is_dex("classes10.dex")
+    assert !is_dex("classes1.dex")
+    assert !is_dex("classes02.dex")
+    assert !is_dex("classesx.dex")
+    assert !is_dex("assets/classes.dex")
+}
+
+test "reject short input and a truncated central directory" {
+    assert (try inspect("PK", "short")).is_err()
+    let d = std.bytes.Bytes.zeroed(22)
+    d.put_u32_le(0, 0x06054b50)
+    assert inspect(d, "empty")?.files.is_empty()
+    d.put_u16_le(8, 1)
+    d.put_u16_le(10, 1)
+    assert (try inspect(d, "truncated")).is_err()
+}
