@@ -6,6 +6,7 @@ web/www/*.wasm
 web/www/packs.json
 __pycache__/
 /image-win/
+/.android-local/
 /web/www/NOTICE*.txt
 /web/www/LICENSE.txt
 openjdk-classes-src.tar.gz
