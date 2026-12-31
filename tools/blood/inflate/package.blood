@@ -1,0 +1,5 @@
+Package {
+    name: "dexbench"
+    version: "0.1.0"
+    entry: "dexbench.main"
+}

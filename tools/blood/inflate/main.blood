@@ -1,0 +1,15 @@
+namespace dexbench
+
+// Read the same raw DEFLATE stream once. Compare every full result outside the timer.
+pub fn main() needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.compress.deflate.Error } {
+    let src = std.sys.Fs.read("classes.deflate")?
+    let expected = std.sys.Fs.read("classes.dex")?
+    for i in 0..11 {
+        let timer = std.time.Timer.start()
+        let data = std.compress.deflate.inflate_raw(src, expected.len())?
+        let ns = timer.elapsed_ns()
+        assert std.bytes.eq(data, expected)
+        if i > 0 { std.sys.Stdio.write_out("$ns\n")? }
+    }
+}
