@@ -51,6 +51,8 @@ DEX files are mapped and read where they lie (`dex.rs`). Classes, methods and `C
 
 The platform code in the image is arranged so that what an app needs while it opens lies on the same pages. `tools/mkimage.py` merges the platform's JAR files into one set of DEX files, and `tools/arrange.py` puts strings and code that starts need next to each other. That saves 3 to 4 MB for each start.
 
+Stored `classes*.dex` and `resources.arsc` entries are mapped straight out of the APK (`zip.rs`). Deflated entries larger than 64 KiB are inflated once into `<cache_dir>/<crc>-<size>.bin` (`inflate_cached` in `core/src/fw/mod.rs`, called by `loader.rs` and `fw/res.rs`) so their pages belong to the OS page cache rather than the heap. `tools/blood/td-opt` reads an APK's ZIP headers to report entry alignment and estimate those disk cache bytes without installing the app.
+
 ### Tables about classes
 
 A large app loads tens of thousands of classes and goes on with a few thousand of them. Most of the tables would be in memory for the sake of a tenth of their contents, so:

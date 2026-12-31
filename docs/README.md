@@ -12,6 +12,7 @@
 - [Building](building.md): from an empty computer to the home screen, and how packages and releases are made
 - [How Tinydroid works](architecture.md): the parts, and [in which files they are](architecture.md#where-things-are)
 - [Testing](testing.md): the tests, [how to add one](testing.md#adding-a-test), and how to measure speed and memory
+- [Trying Android apps on Windows](android-pc.md): the offline launcher, sample APKs, and local measurements
 
 ## The project
 
